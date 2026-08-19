@@ -4,7 +4,8 @@ description: >
   widget and get every tap and swipe resolved to the widget under the
   finger — no changes to your existing screens required.
 version: 0.1.0
-homepage:
+homepage: https://github.com/maksim-dev1/tap_inspector
+repository: https://github.com/maksim-dev1/tap_inspector
 
 environment:
   sdk: ^3.12.0
