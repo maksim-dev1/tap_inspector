@@ -45,7 +45,7 @@ cases that need one extra line.
 
 ```yaml
 dependencies:
-  tap_inspector: ^0.1.0
+  tap_inspector: ^0.2.0
 ```
 
 Or, while developing alongside your app in the same workspace:
@@ -130,6 +130,41 @@ overlay) and not the trail/log/highlight box:
 TapInspector(showOverlayUi: false, onTap: myHandler, child: child!)
 ```
 
+### Redacting sensitive values (audit / analytics use)
+
+`TapHit.value` is the *actual content* of things like `TextField`s — a
+comment, a phone number, whatever the user typed. If you're piping
+`onTap`/`onSwipe` into analytics, crash reports, or an audit trail, you
+almost certainly don't want that leaving the device.
+
+By default, `TapInspector` already strips `value` for any hit resolved as
+`role == 'TextField'`, on *every* output path — `onTap`/`onSwipe`, the
+`debugPrint` line, and the built-in touch-log panel alike, since they're all
+built from the same redacted `TapHit`. `TapHit.valueRedacted` is set so you
+can still tell "field was empty" apart from "field had content we didn't
+expose":
+
+```dart
+TapInspector(child: child!) // redactTextFieldValues: true is the default
+```
+
+Turn it off if you genuinely want raw values (not recommended once this
+feeds anything off-device):
+
+```dart
+TapInspector(redactTextFieldValues: false, child: child!)
+```
+
+Or take full control with a predicate — called once per resolved hit, so you
+can key off `TapHit.identifier`, `role`, or anything else:
+
+```dart
+TapInspector(
+  redactValue: (hit) => hit.role == 'TextField' || hit.identifier == 'card.pin_input',
+  child: child!,
+)
+```
+
 ## API
 
 ### `TapHit`
@@ -141,10 +176,25 @@ One resolved semantics node: what was actually under the finger.
 | `role` | `Button`, `TextField`, `Link`, `Header`, `Slider`, `Checkbox/Radio`, `Image`, a `SemanticsRole` name (`tab`, `dialog`, ...), or `Node` for anything else |
 | `semanticLabel` | the node's accessibility label (buttons get this from their child `Text` automatically) |
 | `tooltip` | the widget's `tooltip:` message, if any — reliable even for icon-only buttons with no visible text |
-| `value` | e.g. current text in a text field |
+| `value` | e.g. current text in a text field — redacted by default, see [below](#redacting-sensitive-values-audit--analytics-use) |
+| `valueRedacted` | `true` if `value` was stripped by redaction even though the widget actually had one |
 | `hint` | accessibility hint, if set |
+| `identifier` | stable, locale-independent id from `Semantics(identifier: ...)` — `null` if the widget doesn't set one. Use this (not `semanticLabel`) to tell apart repeated widgets with the same visible text, e.g. a "Начать" button on every card in a list |
+| `enabled` | `true`/`false` for controls that have an enabled/disabled concept, `null` when the concept doesn't apply to that node at all |
 | `globalRect` | the widget's screen bounds, in logical pixels |
 | `label` | convenience getter: `'$role "$semanticLabel"'`, falling back through tooltip → value → bare role |
+
+> **`identifier` placement matters.** It has to be set on the widget itself
+> or a *descendant* of it, not a wrapper *around* it — semantics properties
+> only merge upward into the nearest enclosing boundary, never downward.
+> `ElevatedButton(child: Semantics(identifier: 'x', child: Text('Начать')))`
+> works; `Semantics(identifier: 'x', child: ElevatedButton(...))` puts the id
+> on a *different*, ancestor node than the button's own — and today
+> (`chain` only ever holding one hit, see below) you'd get the identifier
+> *or* the `Button` role, not necessarily both together on the same `TapHit`.
+> If you need both reliably, put `identifier` on the same widget instance
+> that already carries the role (e.g. via a custom `Semantics(button: true,
+> identifier: ..., label: ..., child: ...)` boundary) rather than nesting.
 
 ### `TapRecord`
 
@@ -188,10 +238,29 @@ package.
   rendered through a separate root `Overlay` that isn't a descendant of the
   wrapped `child` (rare — most toast/snackbar packages, and all of Flutter's
   own dialogs/bottom sheets, mount inside the same `Navigator`) won't be
-  seen.
-- **Unlabeled custom widgets.** If a widget has no text, no tooltip, and no
-  explicit `Semantics(label: ...)`, it resolves to a bare role like `Node` or
-  `Button` with nothing to distinguish it from siblings.
+  seen. This is architectural, not a bug — `TapInspector` only hit-tests the
+  semantics subtree of whatever it wraps.
+- **`chain` currently holds at most one hit** — the single most specific
+  node under the finger, not its ancestors. It's typed as a `List<TapHit>`
+  (rather than a plain `TapHit?`) for forward compatibility, in case a
+  future version walks ancestors too (useful e.g. so a card's own
+  `identifier` is reachable even when the tap landed on a button inside it).
+  Use `TapRecord.primary`/`SwipeRecord.startHit`/`endHit`, not `chain.first`
+  directly.
+- **No current-route info on `TapRecord`/`SwipeRecord`.** `TapInspector`
+  wraps `MaterialApp.builder`'s `child`, which *is* the `Navigator` — so
+  `TapInspector` sits **above** it, not inside it. `ModalRoute.of(context)`
+  called from `TapInspector` itself will always return `null`; there's no
+  `ModalRoute` ancestor to find from that position. Getting the active route
+  name into every event requires a `NavigatorObserver` registered on your
+  app's own `MaterialApp(navigatorObservers: [...])` — there's no way around
+  that without debug-only Element introspection, which would break release
+  builds. If this matters to you, track/register your own observer and
+  attach the route name in your `onTap`/`onSwipe` handler.
+- **Unlabeled custom widgets.** If a widget has no text, no tooltip, no
+  `identifier`, and no explicit `Semantics(label: ...)`, it resolves to a
+  bare role like `Node` or `Button` with nothing to distinguish it from
+  siblings.
 - **Performance.** `ensureSemantics()` keeps the semantics tree alive for as
   long as `TapInspector` is mounted, which has a small, generally negligible
   cost. Fine for QA/internal builds; consider gating it behind a build flag

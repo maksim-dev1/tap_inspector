@@ -18,6 +18,24 @@ class TapHit {
   final String hint;
   final Rect? globalRect; // logical pixels
 
+  /// A stable, locale-independent identifier — from `Semantics(identifier: ...)`
+  /// — for widgets that set one. Unlike [semanticLabel]/[tooltip], this isn't
+  /// meant to be shown to end users, so it doesn't change with locale and
+  /// doesn't collide when the same visible text ("Начать") appears on every
+  /// card in a list. `null` if the widget doesn't set one.
+  final String? identifier;
+
+  /// The widget's enabled/disabled state, from `SemanticsFlags.isEnabled`.
+  /// `null` when the concept doesn't apply to this node at all (most nodes —
+  /// enabled/disabled is really only meaningful for controls).
+  final bool? enabled;
+
+  /// True when [value] was stripped by [TapInspector]'s redaction (see
+  /// `redactTextFieldValues`/`redactValue`) even though the underlying
+  /// widget actually had one. Lets a consumer distinguish "this field is
+  /// empty" from "this field had content we intentionally didn't expose".
+  final bool valueRedacted;
+
   TapHit({
     required this.role,
     required this.semanticLabel,
@@ -25,20 +43,30 @@ class TapHit {
     required this.value,
     required this.hint,
     required this.globalRect,
+    this.identifier,
+    this.enabled,
+    this.valueRedacted = false,
   });
 
   String get label {
     if (semanticLabel.isNotEmpty) return '$role "$semanticLabel"';
     if (tooltip.isNotEmpty) return '$role "$tooltip"';
     if (value.isNotEmpty) return '$role ($value)';
+    if (valueRedacted) return '$role (<redacted>)';
     return role;
   }
 }
 
-/// Full record of one tap: raw pointer position + resolved semantics chain
-/// (most specific node first, then its ancestors up to the screen).
+/// Full record of one tap: raw pointer position + resolved semantics hit(s).
 class TapRecord {
   final Offset globalPosition;
+
+  /// Currently always 0 or 1 elements — the single most specific node under
+  /// the finger. Kept as a list (rather than a plain `TapHit?`) for forward
+  /// API compatibility: a future version may walk the node's semantics
+  /// ancestors here too (e.g. so a card's own `identifier` is available even
+  /// when the tap landed on a plain button inside it), most-specific first.
+  /// Use [primary] instead of `chain.first` — it's null-safe.
   final List<TapHit> chain;
   final DateTime time;
 
@@ -101,12 +129,31 @@ class TapInspector extends StatefulWidget {
   final void Function(SwipeRecord record)? onSwipe;
   final bool showOverlayUi;
 
+  /// When true (the default), any [TapHit] resolved as `role == 'TextField'`
+  /// has its [TapHit.value] stripped before it reaches [onTap]/[onSwipe],
+  /// `debugPrint`, and the built-in touch-log panel alike — a text field's
+  /// `value` is whatever the user actually typed (comment, phone number,
+  /// anything), and it's easy to end up piping that into analytics/audit
+  /// storage by accident otherwise. [TapHit.valueRedacted] is set to `true`
+  /// on the resulting hit so a consumer can still tell "empty" apart from
+  /// "redacted". Ignored when [redactValue] is provided.
+  final bool redactTextFieldValues;
+
+  /// Overrides [redactTextFieldValues] with custom, per-hit redaction logic
+  /// — return `true` to strip that hit's [TapHit.value]. Called once per
+  /// resolved hit (the tap's target, and a swipe's start/end targets), so
+  /// you can key off [TapHit.identifier], [TapHit.role], or anything else
+  /// on the hit.
+  final bool Function(TapHit hit)? redactValue;
+
   const TapInspector({
     super.key,
     required this.child,
     this.onTap,
     this.onSwipe,
     this.showOverlayUi = true,
+    this.redactTextFieldValues = true,
+    this.redactValue,
   });
 
   @override
@@ -324,13 +371,50 @@ class _TapInspectorState extends State<TapInspector> {
         physicalRect.bottom / devicePixelRatio,
       );
     }
-    return TapHit(
+    final hit = TapHit(
       role: _roleFor(data),
       semanticLabel: data.label,
       tooltip: data.tooltip,
       value: data.value,
       hint: data.hint,
       globalRect: rect,
+      identifier: data.identifier.isEmpty ? null : data.identifier,
+      enabled: _boolFor(data.flagsCollection.isEnabled),
+    );
+    return _redact(hit);
+  }
+
+  bool? _boolFor(ui.Tristate state) {
+    switch (state) {
+      case ui.Tristate.none:
+        return null;
+      case ui.Tristate.isTrue:
+        return true;
+      case ui.Tristate.isFalse:
+        return false;
+    }
+  }
+
+  /// Strips [TapHit.value] where redaction applies. Runs at the single
+  /// source every [TapHit] is built from, so it covers [onTap]/[onSwipe],
+  /// `debugPrint`, and the touch-log panel uniformly — there's no separate
+  /// path any of them could use to see the un-redacted value.
+  TapHit _redact(TapHit hit) {
+    if (hit.value.isEmpty) return hit;
+    final shouldRedact = widget.redactValue != null
+        ? widget.redactValue!(hit)
+        : (widget.redactTextFieldValues && hit.role == 'TextField');
+    if (!shouldRedact) return hit;
+    return TapHit(
+      role: hit.role,
+      semanticLabel: hit.semanticLabel,
+      tooltip: hit.tooltip,
+      value: '',
+      hint: hit.hint,
+      globalRect: hit.globalRect,
+      identifier: hit.identifier,
+      enabled: hit.enabled,
+      valueRedacted: true,
     );
   }
 

@@ -3,7 +3,7 @@ description: >
   Drop-in, release-safe touch detector for Flutter. Wrap your app's root
   widget and get every tap and swipe resolved to the widget under the
   finger — no changes to your existing screens required.
-version: 0.1.0
+version: 0.2.0
 homepage: https://github.com/maksim-dev1/tap_inspector
 repository: https://github.com/maksim-dev1/tap_inspector
 

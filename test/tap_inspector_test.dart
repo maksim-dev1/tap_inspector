@@ -59,6 +59,113 @@ void main() {
     expect(swipe, isNull);
   });
 
+  testWidgets('resolves Semantics(identifier: ...) on TapHit.identifier', (tester) async {
+    TapRecord? captured;
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => TapInspector(onTap: (r) => captured = r, child: child!),
+      home: Scaffold(
+        body: Center(
+          // identifier must be set on a *descendant* of the button, not a
+          // wrapper around it — semantics properties merge upward into the
+          // nearest enclosing boundary (the button), never downward.
+          child: ElevatedButton(
+            onPressed: () {},
+            child: Semantics(identifier: 'mission.start_button', child: const Text('Начать')),
+          ),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('Начать'));
+    await tester.pump();
+
+    expect(captured!.primary?.identifier, 'mission.start_button');
+  });
+
+  testWidgets('TapHit.identifier is null when the widget sets none', (tester) async {
+    TapRecord? captured;
+    await tester.pumpWidget(_app(onTap: (r) => captured = r));
+    await tester.tap(find.byKey(const ValueKey('btn')));
+    await tester.pump();
+    expect(captured!.primary?.identifier, isNull);
+  });
+
+  testWidgets('TapHit.enabled reflects a disabled control', (tester) async {
+    TapRecord? captured;
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => TapInspector(onTap: (r) => captured = r, child: child!),
+      home: Scaffold(
+        body: Center(
+          child: ElevatedButton(onPressed: null, child: const Text('Disabled')),
+        ),
+      ),
+    ));
+
+    await tester.tap(find.text('Disabled'), warnIfMissed: false);
+    await tester.pump();
+
+    expect(captured!.primary?.enabled, false);
+  });
+
+  testWidgets('TapHit.enabled is true for an active control', (tester) async {
+    TapRecord? captured;
+    await tester.pumpWidget(_app(onTap: (r) => captured = r));
+    await tester.tap(find.byKey(const ValueKey('btn')));
+    await tester.pump();
+    expect(captured!.primary?.enabled, true);
+  });
+
+  testWidgets('redacts a TextField value by default', (tester) async {
+    TapRecord? captured;
+    final controller = TextEditingController(text: '+1 555 0100');
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => TapInspector(onTap: (r) => captured = r, child: child!),
+      home: Scaffold(body: Center(child: TextField(controller: controller))),
+    ));
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+
+    expect(captured!.primary?.role, 'TextField');
+    expect(captured!.primary?.value, isEmpty);
+    expect(captured!.primary?.valueRedacted, true);
+  });
+
+  testWidgets('redactTextFieldValues: false keeps the value', (tester) async {
+    TapRecord? captured;
+    final controller = TextEditingController(text: '+1 555 0100');
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) =>
+          TapInspector(onTap: (r) => captured = r, redactTextFieldValues: false, child: child!),
+      home: Scaffold(body: Center(child: TextField(controller: controller))),
+    ));
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+
+    expect(captured!.primary?.value, '+1 555 0100');
+    expect(captured!.primary?.valueRedacted, false);
+  });
+
+  testWidgets('redactValue callback overrides the default predicate', (tester) async {
+    TapRecord? captured;
+    final controller = TextEditingController(text: 'not secret');
+    await tester.pumpWidget(MaterialApp(
+      builder: (context, child) => TapInspector(
+        onTap: (r) => captured = r,
+        redactValue: (hit) => false, // explicitly allow everything through
+        child: child!,
+      ),
+      home: Scaffold(body: Center(child: TextField(controller: controller))),
+    ));
+
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+
+    expect(captured!.primary?.value, 'not secret');
+    expect(captured!.primary?.valueRedacted, false);
+  });
+
   testWidgets('showOverlayUi: false renders no touch-log floating button', (tester) async {
     await tester.pumpWidget(_app());
     expect(find.byIcon(Icons.touch_app), findsOneWidget);
