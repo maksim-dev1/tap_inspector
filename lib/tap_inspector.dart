@@ -129,6 +129,11 @@ class TapInspector extends StatefulWidget {
   final void Function(SwipeRecord record)? onSwipe;
   final bool showOverlayUi;
 
+  /// When true (the default), the last tapped widget gets a red box drawn
+  /// around it. Set to false to keep the touch-log panel/trail (if
+  /// [showOverlayUi] is on) without the highlight box.
+  final bool showTapHighlight;
+
   /// When true (the default), any [TapHit] resolved as `role == 'TextField'`
   /// has its [TapHit.value] stripped before it reaches [onTap]/[onSwipe],
   /// `debugPrint`, and the built-in touch-log panel alike — a text field's
@@ -152,6 +157,7 @@ class TapInspector extends StatefulWidget {
     this.onTap,
     this.onSwipe,
     this.showOverlayUi = true,
+    this.showTapHighlight = true,
     this.redactTextFieldValues = true,
     this.redactValue,
   });
@@ -447,7 +453,9 @@ class _TapInspectorState extends State<TapInspector> {
     if (!widget.showOverlayUi) return content;
 
     // A swipe's highlight is the trail itself, not a box — only taps get one.
-    final lastRect = _last is TapRecord ? (_last as TapRecord).primary?.globalRect : null;
+    final lastRect = widget.showTapHighlight && _last is TapRecord
+        ? (_last as TapRecord).primary?.globalRect
+        : null;
 
     return Stack(
       children: [
